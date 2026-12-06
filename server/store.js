@@ -13,6 +13,8 @@ export const DB_FILE = path.join(DATA_DIR, 'db.json');
 
 export const VALID_STATUSES = ['in_progress', 'pending', 'done'];
 export const VALID_SOURCES = ['web', 'agent'];
+export const VALID_CATEGORIES = ['inbox', 'work', 'study', 'life', 'someday'];
+export const VALID_PRIORITIES = ['P1', 'P2', 'P3', 'P4'];
 
 let writeQueue = Promise.resolve();
 
@@ -47,8 +49,15 @@ export function readDb() {
 	ensureDataDirs();
 	const raw = fs.readFileSync(DB_FILE, 'utf8');
 	const parsed = JSON.parse(raw);
+	const rawTodos = Array.isArray(parsed.todos) ? parsed.todos : [];
 	return {
-		todos: Array.isArray(parsed.todos) ? parsed.todos : [],
+		todos: rawTodos.map((t) => ({
+			...t,
+			category: normalizeCategory(t.category, 'work'),
+			priority: normalizePriority(t.priority, 'P4'),
+			due: normalizeDue(t.due),
+			tags: normalizeTags(t.tags)
+		})),
 		summaries: parsed.summaries && typeof parsed.summaries === 'object' ? parsed.summaries : {}
 	};
 }
@@ -95,6 +104,85 @@ export function normalizeStatus(status, fallback = 'pending') {
 }
 
 /**
+ * 规范化任务分类
+ */
+export function normalizeCategory(category, fallback = 'work') {
+	if (typeof category !== 'string') {
+		return fallback;
+	}
+	const c = category.trim().toLowerCase();
+	const aliasMap = {
+		inbox: 'inbox',
+		'收件箱': 'inbox',
+		work: 'work',
+		'工作': 'work',
+		study: 'study',
+		'学习': 'study',
+		life: 'life',
+		'生活': 'life',
+		someday: 'someday',
+		future: 'someday',
+		'未来': 'someday',
+		'未来计划': 'someday'
+	};
+	return aliasMap[c] || (VALID_CATEGORIES.includes(c) ? c : fallback);
+}
+
+/**
+ * 规范化优先级
+ */
+export function normalizePriority(priority, fallback = 'P4') {
+	if (typeof priority !== 'string') {
+		return fallback;
+	}
+	const p = priority.trim().toUpperCase();
+	return VALID_PRIORITIES.includes(p) ? p : fallback;
+}
+
+/**
+ * 规范化截止日期（YYYY-MM-DD）
+ */
+export function normalizeDue(due) {
+	if (typeof due !== 'string') {
+		return '';
+	}
+	const d = due.trim();
+	return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
+}
+
+/**
+ * 规范化标签列表
+ */
+export function normalizeTags(tags) {
+	const rawList = Array.isArray(tags)
+		? tags
+		: typeof tags === 'string'
+			? tags.split(/[,，]/)
+			: [];
+	const seen = new Set();
+	const result = [];
+	for (const item of rawList) {
+		const clean = String(item || '').trim();
+		if (clean && !seen.has(clean)) {
+			seen.add(clean);
+			result.push(clean);
+		}
+	}
+	return result;
+}
+
+/**
+ * 从 Markdown 文本中提取引用的同源上传图片路径
+ */
+export function extractUploadUrlsFromMarkdown(text) {
+	if (typeof text !== 'string' || !text) {
+		return [];
+	}
+	const matches = text.match(/\/uploads\/[^\s)"'>]+/g);
+	return matches ? Array.from(new Set(matches)) : [];
+}
+
+/**
  * 清洗图片列表，保证路径为同源相对路径
  */
 export function sanitizeImages(images) {
@@ -122,6 +210,9 @@ export function cleanupUnusedImages(db, removedUrls) {
 		for (const img of todo.images || []) {
 			activeUrls.add(img.url);
 		}
+		for (const url of extractUploadUrlsFromMarkdown(todo.description)) {
+			activeUrls.add(url);
+		}
 	}
 	for (const url of removedUrls) {
 		if (!activeUrls.has(url) && url.startsWith('/uploads/')) {
@@ -141,7 +232,17 @@ export function cleanupUnusedImages(db, removedUrls) {
 /**
  * 创建一条新任务
  */
-export async function createTodo({ title, description = '', status = 'pending', source = 'web', images = [] }) {
+export async function createTodo({
+	title,
+	description = '',
+	status = 'pending',
+	category = 'work',
+	priority = 'P4',
+	due = '',
+	tags = [],
+	source = 'web',
+	images = []
+}) {
 	const cleanTitle = typeof title === 'string' ? title.trim() : '';
 	if (!cleanTitle) {
 		throw new Error('任务标题不能为空');
@@ -154,6 +255,10 @@ export async function createTodo({ title, description = '', status = 'pending', 
 		title: cleanTitle,
 		description: typeof description === 'string' ? description.trim() : '',
 		status: normalizedStatus,
+		category: normalizeCategory(category, 'work'),
+		priority: normalizePriority(priority, 'P4'),
+		due: normalizeDue(due),
+		tags: normalizeTags(tags),
 		source: normalizedSource,
 		images: sanitizeImages(images),
 		createdAt: now,
@@ -190,8 +295,17 @@ export async function updateTodo(id, patch) {
 		const nextImages = patch.images !== undefined
 			? sanitizeImages(patch.images)
 			: current.images || [];
-		const prevUrls = (current.images || []).map((img) => img.url);
-		const nextUrlSet = new Set(nextImages.map((img) => img.url));
+		const nextDesc = patch.description !== undefined
+			? String(patch.description).trim()
+			: current.description;
+		const prevUrls = [
+			...(current.images || []).map((img) => img.url),
+			...extractUploadUrlsFromMarkdown(current.description)
+		];
+		const nextUrlSet = new Set([
+			...nextImages.map((img) => img.url),
+			...extractUploadUrlsFromMarkdown(nextDesc)
+		]);
 		const removedUrls = prevUrls.filter((u) => !nextUrlSet.has(u));
 
 		let nextCompletedAt = current.completedAt;
@@ -204,10 +318,20 @@ export async function updateTodo(id, patch) {
 		updatedTodo = {
 			...current,
 			title: nextTitle,
-			description: patch.description !== undefined
-				? String(patch.description).trim()
-				: current.description,
+			description: nextDesc,
 			status: nextStatus,
+			category: patch.category !== undefined
+				? normalizeCategory(patch.category, current.category || 'work')
+				: normalizeCategory(current.category, 'work'),
+			priority: patch.priority !== undefined
+				? normalizePriority(patch.priority, current.priority || 'P4')
+				: normalizePriority(current.priority, 'P4'),
+			due: patch.due !== undefined
+				? normalizeDue(patch.due)
+				: normalizeDue(current.due),
+			tags: patch.tags !== undefined
+				? normalizeTags(patch.tags)
+				: normalizeTags(current.tags),
 			images: nextImages,
 			updatedAt: now,
 			completedAt: nextCompletedAt
@@ -229,7 +353,10 @@ export async function deleteTodo(id) {
 			return;
 		}
 		const [removed] = db.todos.splice(idx, 1);
-		const removedUrls = (removed.images || []).map((img) => img.url);
+		const removedUrls = [
+			...(removed.images || []).map((img) => img.url),
+			...extractUploadUrlsFromMarkdown(removed.description)
+		];
 		cleanupUnusedImages(db, removedUrls);
 		deleted = true;
 	});

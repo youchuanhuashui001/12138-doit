@@ -9,7 +9,11 @@ import {
 	createTodo,
 	updateTodo,
 	deleteTodo,
-	normalizeStatus
+	normalizeStatus,
+	normalizeCategory,
+	normalizePriority,
+	normalizeDue,
+	normalizeTags
 } from '../server/store.js';
 
 const API_BASE = process.env.DOIT_API_URL || `http://127.0.0.1:${process.env.PORT || 3218}`;
@@ -104,7 +108,7 @@ function printUsage() {
 	console.log(`12138 - DoIT CLI (支持由 Agent 或终端直接录入临时工作)
 
 用法:
-  node bin/doit.mjs add --title "任务标题" [--desc "详细描述"] [--status pending|in_progress|done] [--image "/path/to/a.png" ...]
+  node bin/doit.mjs add --title "任务标题" [--desc "详细描述"] [--status pending|in_progress|done] [--cat work|study|life|someday|inbox] [--priority P1|P2|P3|P4] [--due YYYY-MM-DD] [--tags "SPI,调试"] [--image "/path/to/a.png" ...]
   node bin/doit.mjs list [--status pending|in_progress|done]
   node bin/doit.mjs move <id> <in_progress|pending|done>
   node bin/doit.mjs delete <id>
@@ -125,25 +129,32 @@ async function main() {
 		if (!title) {
 			throw new Error('缺少 --title 参数');
 		}
-		const description = typeof flags.desc === 'string' ? flags.desc : '';
+		const rawDesc = typeof flags.desc === 'string' ? flags.desc : '';
 		const status = normalizeStatus(flags.status || 'pending', 'pending');
+		const category = normalizeCategory(flags.cat || flags.category || 'work', 'work');
+		const priority = normalizePriority(flags.priority || 'P4', 'P4');
+		const due = normalizeDue(flags.due || '');
+		const tags = normalizeTags(flags.tags || '');
 		const imagePaths = toArray(flags.image);
 		const images = importLocalImages(imagePaths);
+		const inlineImgMd = images.map((img) => `![${img.name}](${img.url})`).join('\n');
+		const description = inlineImgMd
+			? (rawDesc ? `${rawDesc}\n\n${inlineImgMd}` : inlineImgMd)
+			: rawDesc;
 
-		const apiResult = await tryHttpRequest('POST', '/api/todos', {
+		const payload = {
 			title,
 			description,
 			status,
+			category,
+			priority,
+			due,
+			tags,
 			source: 'agent',
 			images
-		});
-		const todo = apiResult?.todo || await createTodo({
-			title,
-			description,
-			status,
-			source: 'agent',
-			images
-		});
+		};
+		const apiResult = await tryHttpRequest('POST', '/api/todos', payload);
+		const todo = apiResult?.todo || await createTodo(payload);
 		console.log(JSON.stringify({ ok: true, todo }, null, '\t'));
 		return;
 	}
