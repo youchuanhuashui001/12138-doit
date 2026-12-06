@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Lightbox from './components/Lightbox.jsx';
 import TodoModal from './components/TodoModal.jsx';
 import TodoDetailModal from './components/TodoDetailModal.jsx';
+import MonthlySummaryView from './components/MonthlySummaryView.jsx';
 import MonthlySummaryModal from './components/MonthlySummaryModal.jsx';
 import { extractPlainSummary } from './utils/markdownSummary.js';
 
 const COLUMNS = [
 	{ key: 'in_progress', label: '进行中' },
-	{ key: 'pending', label: '未完成' },
+	{ key: 'pending', label: '未处理' },
 	{ key: 'done', label: '已完成' }
 ];
 
@@ -61,7 +62,7 @@ function TodoCard({ todo, onOpenDetail, onEdit, onDelete, onChangeStatus, onDrag
 				{brief ? (
 					<p className="todo-brief">{brief}</p>
 				) : images.length > 0 ? (
-					<p className="todo-brief is-muted">包含 {images.length} 张附图，点击查看详情</p>
+					<p className="todo-brief">包含 {images.length} 张附图，点击查看详情</p>
 				) : null}
 
 				<div className="todo-meta">
@@ -91,7 +92,7 @@ function TodoCard({ todo, onOpenDetail, onEdit, onDelete, onChangeStatus, onDrag
 							className="btn-text"
 							onClick={() => onChangeStatus(todo.id, 'pending')}
 						>
-							移入未完成
+							移入未处理
 						</button>
 					)}
 					{todo.status !== 'done' && (
@@ -132,18 +133,20 @@ export default function App() {
 	const [loading, setLoading] = useState(true);
 	const [syncLabel, setSyncLabel] = useState('连接中');
 
+	const [activeSection, setActiveSection] = useState('work');
 	const [viewMode, setViewMode] = useState('board');
 	const [mobileFilter, setMobileFilter] = useState('all');
 	const [searchQuery, setSearchQuery] = useState('');
-	const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
 
 	const [modalOpen, setModalOpen] = useState(false);
 	const [editingTodo, setEditingTodo] = useState(null);
 	const [defaultStatus, setDefaultStatus] = useState('pending');
 	const [detailTodoId, setDetailTodoId] = useState(null);
-	const [summaryOpen, setSummaryOpen] = useState(false);
-	const [dragOverCol, setDragOverCol] = useState('');
 
+	const [summaryModalOpen, setSummaryModalOpen] = useState(false);
+	const [editingSummaryMonth, setEditingSummaryMonth] = useState(getCurrentMonth);
+
+	const [dragOverCol, setDragOverCol] = useState('');
 	const [lightboxState, setLightboxState] = useState({ images: [], index: 0 });
 
 	const fetchState = useCallback(async () => {
@@ -219,6 +222,8 @@ export default function App() {
 		return map;
 	}, [filteredTodos]);
 
+	const summaryCount = useMemo(() => Object.keys(summaries || {}).length, [summaries]);
+
 	const activeDetailTodo = useMemo(() => {
 		if (!detailTodoId) {
 			return null;
@@ -243,6 +248,16 @@ export default function App() {
 		setEditingTodo(todo);
 		setDefaultStatus(todo.status || 'pending');
 		setModalOpen(true);
+	}
+
+	function openAddSummaryModal() {
+		setEditingSummaryMonth(getCurrentMonth());
+		setSummaryModalOpen(true);
+	}
+
+	function openEditSummaryModal(month) {
+		setEditingSummaryMonth(month);
+		setSummaryModalOpen(true);
 	}
 
 	async function handleSaveTodo(payload) {
@@ -319,6 +334,18 @@ export default function App() {
 		await fetchState();
 	}
 
+	async function handleDeleteSummary(month) {
+		if (!window.confirm(`确定删除 ${month} 的月度总结吗？`)) {
+			return;
+		}
+		const res = await fetch(`/api/summaries/${month}`, {
+			method: 'DELETE'
+		});
+		if (res.ok) {
+			await fetchState();
+		}
+	}
+
 	function handleDragStart(e, todoId) {
 		e.dataTransfer.setData('text/plain', todoId);
 		e.dataTransfer.effectAllowed = 'move';
@@ -338,205 +365,250 @@ export default function App() {
 	}
 
 	return (
-		<>
-			<header className="topbar">
-				<div className="topbar-inner">
-					<div className="brand-group">
-						<h1 className="brand-wordmark">12138 - DoIT</h1>
-						<span className="sync-status">{syncLabel}</span>
-					</div>
-
-					<div className="topbar-controls">
-						<input
-							aria-label="搜索任务"
-							className="search-input"
-							type="search"
-							placeholder="搜索标题或描述..."
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-						/>
-
-						<div className="segmented desktop-only" role="tablist" aria-label="视图模式">
-							<button
-								type="button"
-								className={`segmented-btn ${viewMode === 'board' ? 'is-active' : ''}`}
-								onClick={() => setViewMode('board')}
-							>
-								三栏看板
-							</button>
-							<button
-								type="button"
-								className={`segmented-btn ${viewMode === 'list' ? 'is-active' : ''}`}
-								onClick={() => setViewMode('list')}
-							>
-								聚焦列表
-							</button>
-						</div>
-
-						<button
-							type="button"
-							className="btn-secondary"
-							onClick={() => setSummaryOpen(true)}
-						>
-							月度总结
-						</button>
-
-						<button
-							type="button"
-							className="btn-primary"
-							onClick={() => openCreateModal('pending')}
-						>
-							+ 录入任务
-						</button>
-					</div>
-				</div>
-			</header>
-
-			<main className="workspace">
-				<div className="workspace-bar">
-					<div className="workspace-metrics">
-						<span>
-							进行中 <strong>{grouped.in_progress.length}</strong>
-						</span>
-						<span>
-							未完成 <strong>{grouped.pending.length}</strong>
-						</span>
-						<span>
-							已完成 <strong>{grouped.done.length}</strong>
-						</span>
-						<span>
-							总计 <strong>{filteredTodos.length}</strong>
-						</span>
-					</div>
-
-					<div className="segmented mobile-filter" role="tablist" aria-label="筛选状态">
-						<button
-							type="button"
-							className={`segmented-btn ${mobileFilter === 'all' ? 'is-active' : ''}`}
-							onClick={() => setMobileFilter('all')}
-						>
-							全部
-						</button>
-						{COLUMNS.map((col) => (
-							<button
-								key={col.key}
-								type="button"
-								className={`segmented-btn ${mobileFilter === col.key ? 'is-active' : ''}`}
-								onClick={() => setMobileFilter(col.key)}
-							>
-								{col.label}
-							</button>
-						))}
-					</div>
+		<div className="app-shell">
+			<aside className="sidebar" aria-label="主导航">
+				<div className="sidebar-brand">
+					<h1 className="brand-wordmark">12138 - DoIT</h1>
+					<span className="sync-status">{syncLabel}</span>
 				</div>
 
-				{loading ? (
-					<p className="save-hint">正在加载任务工作台...</p>
-				) : viewMode === 'board' ? (
-					<section className="board-grid" aria-label="任务看板">
-						{visibleColumns.map((col) => {
-							const list = grouped[col.key];
-							return (
-								<div
-									key={col.key}
-									className={`board-column ${dragOverCol === col.key ? 'is-drag-over' : ''}`}
-									onDragOver={(e) => {
-										e.preventDefault();
-										if (dragOverCol !== col.key) {
-											setDragOverCol(col.key);
-										}
-									}}
-									onDragLeave={() => {
-										if (dragOverCol === col.key) {
-											setDragOverCol('');
-										}
-									}}
-									onDrop={(e) => handleDropOnColumn(e, col.key)}
+				<nav className="sidebar-nav" aria-label="功能分区">
+					<button
+						type="button"
+						className={`sidebar-link ${activeSection === 'work' ? 'is-active' : ''}`}
+						onClick={() => setActiveSection('work')}
+					>
+						<span>工作</span>
+						<span className="sidebar-count">{todos.length}</span>
+					</button>
+
+					<button
+						type="button"
+						className={`sidebar-link ${activeSection === 'summary' ? 'is-active' : ''}`}
+						onClick={() => setActiveSection('summary')}
+					>
+						<span>月度总结</span>
+						<span className="sidebar-count">{summaryCount}</span>
+					</button>
+				</nav>
+
+				<div className="sidebar-stats">
+					<div className="sidebar-stat-row">
+						<span>进行中</span>
+						<strong>{grouped.in_progress.length}</strong>
+					</div>
+					<div className="sidebar-stat-row">
+						<span>未处理</span>
+						<strong>{grouped.pending.length}</strong>
+					</div>
+					<div className="sidebar-stat-row">
+						<span>已完成</span>
+						<strong>{grouped.done.length}</strong>
+					</div>
+				</div>
+			</aside>
+
+			<div className="main-area">
+				<header className="workspace-header">
+					<div className="workspace-header-inner">
+						<h2 className="section-title">
+							{activeSection === 'work' ? '工作' : '月度总结'}
+						</h2>
+
+						{activeSection === 'work' ? (
+							<div className="topbar-controls">
+								<input
+									aria-label="搜索任务"
+									className="search-input"
+									type="search"
+									placeholder="搜索标题或描述..."
+									value={searchQuery}
+									onChange={(e) => setSearchQuery(e.target.value)}
+								/>
+
+								<div className="segmented desktop-only" role="tablist" aria-label="视图模式">
+									<button
+										type="button"
+										className={`segmented-btn ${viewMode === 'board' ? 'is-active' : ''}`}
+										onClick={() => setViewMode('board')}
+									>
+										三栏看板
+									</button>
+									<button
+										type="button"
+										className={`segmented-btn ${viewMode === 'list' ? 'is-active' : ''}`}
+										onClick={() => setViewMode('list')}
+									>
+										聚焦列表
+									</button>
+								</div>
+
+								<button
+									type="button"
+									className="btn-primary"
+									onClick={() => openCreateModal('pending')}
 								>
-									<div className={`column-accent is-${col.key}`} />
-									<div className="column-header">
-										<div className="column-title-wrap">
-											<h2 className="column-title">{col.label}</h2>
-											<span className="column-count">{list.length}</span>
-										</div>
-										<button
-											type="button"
-											className="column-add"
-											onClick={() => openCreateModal(col.key)}
-										>
-											+ 新增
-										</button>
-									</div>
+									+ 录入任务
+								</button>
+							</div>
+						) : (
+							<div className="topbar-controls">
+								<button
+									type="button"
+									className="btn-primary"
+									onClick={openAddSummaryModal}
+								>
+									+ 添加月度总结
+								</button>
+							</div>
+						)}
+					</div>
+				</header>
 
-									{list.length === 0 ? (
-										<div className="empty-column">
-											暂无{col.label}任务
-										</div>
-									) : (
-										<div className="card-stack">
-											{list.map((todo) => (
-												<TodoCard
-													key={todo.id}
-													todo={todo}
-													onOpenDetail={(item) => setDetailTodoId(item.id)}
-													onEdit={openEditModal}
-													onDelete={handleDeleteTodo}
-													onChangeStatus={handleChangeStatus}
-													onDragStart={handleDragStart}
-												/>
-											))}
-										</div>
-									)}
-								</div>
-							);
-						})}
-					</section>
-				) : (
-					<section className="list-view" aria-label="聚焦任务列表">
-						{visibleColumns.map((col) => {
-							const list = grouped[col.key];
-							return (
-								<div key={col.key} className="list-section">
-									<div className="list-section-header">
-										<div className="column-title-wrap">
-											<span className={`status-bar is-${col.key}`} />
-											<h2 className="column-title">{col.label}</h2>
-											<span className="column-count">{list.length}</span>
-										</div>
+				<main className="workspace">
+					{loading ? (
+						<p className="save-hint">正在加载数据...</p>
+					) : activeSection === 'work' ? (
+						<>
+							<div className="mobile-filter-wrap">
+								<div className="segmented mobile-filter" role="tablist" aria-label="筛选状态">
+									<button
+										type="button"
+										className={`segmented-btn ${mobileFilter === 'all' ? 'is-active' : ''}`}
+										onClick={() => setMobileFilter('all')}
+									>
+										全部
+									</button>
+									{COLUMNS.map((col) => (
 										<button
+											key={col.key}
 											type="button"
-											className="column-add"
-											onClick={() => openCreateModal(col.key)}
+											className={`segmented-btn ${mobileFilter === col.key ? 'is-active' : ''}`}
+											onClick={() => setMobileFilter(col.key)}
 										>
-											+ 新增到{col.label}
+											{col.label}
 										</button>
-									</div>
-
-									{list.length === 0 ? (
-										<div className="empty-column">
-											暂无{col.label}任务
-										</div>
-									) : (
-										<div className="list-items">
-											{list.map((todo) => (
-												<TodoCard
-													key={todo.id}
-													todo={todo}
-													onOpenDetail={(item) => setDetailTodoId(item.id)}
-													onEdit={openEditModal}
-													onDelete={handleDeleteTodo}
-													onChangeStatus={handleChangeStatus}
-													onDragStart={handleDragStart}
-												/>
-											))}
-										</div>
-									)}
+									))}
 								</div>
-							);
-						})}
-					</section>
-				)}
-			</main>
+							</div>
+
+							{viewMode === 'board' ? (
+								<section className="board-grid" aria-label="任务看板">
+									{visibleColumns.map((col) => {
+										const list = grouped[col.key];
+										return (
+											<div
+												key={col.key}
+												className={`board-column ${dragOverCol === col.key ? 'is-drag-over' : ''}`}
+												onDragOver={(e) => {
+													e.preventDefault();
+													if (dragOverCol !== col.key) {
+														setDragOverCol(col.key);
+													}
+												}}
+												onDragLeave={() => {
+													if (dragOverCol === col.key) {
+														setDragOverCol('');
+													}
+												}}
+												onDrop={(e) => handleDropOnColumn(e, col.key)}
+											>
+												<div className={`column-accent is-${col.key}`} />
+												<div className="column-header">
+													<div className="column-title-wrap">
+														<h3 className="column-title">{col.label}</h3>
+														<span className="column-count">{list.length}</span>
+													</div>
+													<button
+														type="button"
+														className="column-add"
+														onClick={() => openCreateModal(col.key)}
+													>
+														+ 新增
+													</button>
+												</div>
+
+												{list.length === 0 ? (
+													<div className="empty-column">
+														暂无{col.label}任务
+													</div>
+												) : (
+													<div className="card-stack">
+														{list.map((todo) => (
+															<TodoCard
+																key={todo.id}
+																todo={todo}
+																onOpenDetail={(item) => setDetailTodoId(item.id)}
+																onEdit={openEditModal}
+																onDelete={handleDeleteTodo}
+																onChangeStatus={handleChangeStatus}
+																onDragStart={handleDragStart}
+															/>
+														))}
+													</div>
+												)}
+											</div>
+										);
+									})}
+								</section>
+							) : (
+								<section className="list-view" aria-label="聚焦任务列表">
+									{visibleColumns.map((col) => {
+										const list = grouped[col.key];
+										return (
+											<div key={col.key} className="list-section">
+												<div className="list-section-header">
+													<div className="column-title-wrap">
+														<span className={`status-bar is-${col.key}`} />
+														<h3 className="column-title">{col.label}</h3>
+														<span className="column-count">{list.length}</span>
+													</div>
+													<button
+														type="button"
+														className="column-add"
+														onClick={() => openCreateModal(col.key)}
+													>
+														+ 新增到{col.label}
+													</button>
+												</div>
+
+												{list.length === 0 ? (
+													<div className="empty-column">
+														暂无{col.label}任务
+													</div>
+												) : (
+													<div className="list-items">
+														{list.map((todo) => (
+															<TodoCard
+																key={todo.id}
+																todo={todo}
+																onOpenDetail={(item) => setDetailTodoId(item.id)}
+																onEdit={openEditModal}
+																onDelete={handleDeleteTodo}
+																onChangeStatus={handleChangeStatus}
+																onDragStart={handleDragStart}
+															/>
+														))}
+													</div>
+												)}
+											</div>
+										);
+									})}
+								</section>
+							)}
+						</>
+					) : (
+						<MonthlySummaryView
+							summaries={summaries}
+							todos={todos}
+							onAddSummary={openAddSummaryModal}
+							onEditSummary={openEditSummaryModal}
+							onDeleteSummary={handleDeleteSummary}
+							onOpenImage={(images, index) => setLightboxState({ images, index })}
+						/>
+					)}
+				</main>
+			</div>
 
 			<TodoDetailModal
 				todo={activeDetailTodo}
@@ -556,13 +628,11 @@ export default function App() {
 			/>
 
 			<MonthlySummaryModal
-				isOpen={summaryOpen}
+				isOpen={summaryModalOpen}
 				summaries={summaries}
-				todos={todos}
-				selectedMonth={selectedMonth}
-				onSelectMonth={setSelectedMonth}
+				initialMonth={editingSummaryMonth}
 				onSaveSummary={handleSaveSummary}
-				onClose={() => setSummaryOpen(false)}
+				onClose={() => setSummaryModalOpen(false)}
 			/>
 
 			<Lightbox
@@ -573,6 +643,6 @@ export default function App() {
 					setLightboxState((prev) => ({ ...prev, index: nextIdx }))
 				}
 			/>
-		</>
+		</div>
 	);
 }

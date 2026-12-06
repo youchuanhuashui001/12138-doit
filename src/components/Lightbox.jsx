@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
 
+function isSvgUrl(url) {
+	return typeof url === 'string' && /\.svg(?:$|\?)/i.test(url);
+}
+
 /**
- * 图片高清灯箱组件，支持多图切换与键盘控制
+ * 图片高清灯箱组件，支持多图切换、SVG 适配与键盘控制
  */
 export default function Lightbox({ images, index, onClose, onChangeIndex }) {
 	useEffect(() => {
@@ -26,6 +30,7 @@ export default function Lightbox({ images, index, onClose, onChangeIndex }) {
 	}
 
 	const current = images[index] || images[0];
+	const vector = isSvgUrl(current.url);
 
 	return (
 		<div
@@ -67,7 +72,7 @@ export default function Lightbox({ images, index, onClose, onChangeIndex }) {
 			</div>
 			<div className="lightbox-stage" onClick={(e) => e.stopPropagation()}>
 				<img
-					className="lightbox-img"
+					className={`lightbox-img ${vector ? 'is-vector' : ''}`}
 					src={current.url}
 					alt={current.name || '任务图片预览'}
 				/>

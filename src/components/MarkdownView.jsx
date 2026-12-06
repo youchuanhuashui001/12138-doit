@@ -14,6 +14,10 @@ const sanitizeSchema = {
 	}
 };
 
+function isSvgUrl(url) {
+	return typeof url === 'string' && /\.svg(?:$|\?)/i.test(url);
+}
+
 /**
  * 安全渲染 Markdown 正文，支持 GFM 表格/列表、代码语法高亮及点击图片放大
  */
@@ -34,18 +38,27 @@ export default function MarkdownView({ content, onOpenImage }) {
 					a: ({ node: _node, ...props }) => (
 						<a {...props} target="_blank" rel="noreferrer" />
 					),
-					img: ({ node: _node, src, alt, ...props }) => (
-						<button
-							type="button"
-							className="md-img-btn"
-							onClick={() =>
-								onOpenImage?.([{ url: src, name: alt || '描述图片' }], 0)
-							}
-							aria-label={`放大查看图片：${alt || '描述图片'}`}
-						>
-							<img {...props} src={src} alt={alt || '描述图片'} loading="lazy" />
-						</button>
-					)
+					img: ({ node: _node, src, alt, ...props }) => {
+						const vector = isSvgUrl(src);
+						return (
+							<button
+								type="button"
+								className={`md-img-btn ${vector ? 'is-vector' : ''}`}
+								onClick={() =>
+									onOpenImage?.([{ url: src, name: alt || '描述图片' }], 0)
+								}
+								aria-label={`放大查看图片：${alt || '描述图片'}`}
+							>
+								<img
+									{...props}
+									className={vector ? 'is-vector' : undefined}
+									src={src}
+									alt={alt || '描述图片'}
+									loading="lazy"
+								/>
+							</button>
+						);
+					}
 				}}
 			>
 				{content}

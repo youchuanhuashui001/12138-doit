@@ -3,7 +3,7 @@ import MarkdownView from './MarkdownView.jsx';
 
 const STATUS_OPTIONS = [
 	{ value: 'in_progress', label: '进行中' },
-	{ value: 'pending', label: '未完成' },
+	{ value: 'pending', label: '未处理' },
 	{ value: 'done', label: '已完成' }
 ];
 

@@ -13,7 +13,8 @@ import {
 	createTodo,
 	updateTodo,
 	deleteTodo,
-	saveMonthlySummary
+	saveMonthlySummary,
+	deleteMonthlySummary
 } from './store.js';
 
 const PORT = Number(process.env.PORT) || 3218;
@@ -180,6 +181,20 @@ app.put('/api/summaries/:month', async (req, res) => {
 		res.json({ summary });
 	} catch (err) {
 		res.status(400).json({ error: err.message || '保存月度总结失败' });
+	}
+});
+
+// 删除指定月份的月度总结
+app.delete('/api/summaries/:month', async (req, res) => {
+	try {
+		const ok = await deleteMonthlySummary(req.params.month);
+		if (!ok) {
+			return res.status(404).json({ error: '未找到对应月份的总结' });
+		}
+		broadcastState();
+		res.json({ ok: true });
+	} catch (err) {
+		res.status(400).json({ error: err.message || '删除月度总结失败' });
 	}
 });
 

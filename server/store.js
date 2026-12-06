@@ -268,3 +268,20 @@ export async function saveMonthlySummary(month, payload) {
 	});
 	return summary;
 }
+
+/**
+ * 删除某个月份的月度总结
+ */
+export async function deleteMonthlySummary(month) {
+	if (!/^\d{4}-\d{2}$/.test(month)) {
+		throw new Error('月份格式必须为 YYYY-MM');
+	}
+	let deleted = false;
+	await updateDb((db) => {
+		if (Object.prototype.hasOwnProperty.call(db.summaries, month)) {
+			delete db.summaries[month];
+			deleted = true;
+		}
+	});
+	return deleted;
+}
