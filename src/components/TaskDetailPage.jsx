@@ -432,7 +432,7 @@ export default function TaskDetailPage({
 					)}
 				</section>
 
-				<aside className="panel">
+				<aside className="panel detail-aside">
 					<h2>任务属性</h2>
 
 					<div className="field">

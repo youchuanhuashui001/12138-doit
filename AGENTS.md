@@ -12,8 +12,12 @@ node bin/doit.mjs add --title "简短任务标题" --desc "详细描述文字" -
 
 参数说明：
 - `--title`：任务标题（必填）
-- `--desc`：任务详细描述（支持多行）
-- `--status`：`in_progress`（进行中）、`pending`（未完成，默认）、`done`（已完成）
+- `--desc`：任务详细描述（支持 Markdown 多行）
+- `--status`：`pending`（待处理，默认）、`in_progress`（进行中）、`done`（已完成）
+- `--cat`：任务分类（`work`、`study`、`life`、`someday`、`inbox`）
+- `--priority`：优先级（`P1`、`P2`、`P3`、`P4`）
+- `--due`：截止日期（`YYYY-MM-DD`）
+- `--tags`：标签列表（逗号分隔，如 `"SPI,调试"`）
 - `--image`：本地图片路径，可重复多次传入以附加多张图片
 
 其他常用操作：
@@ -23,4 +27,4 @@ node bin/doit.mjs add --title "简短任务标题" --desc "详细描述文字" -
 
 ## 编码规范
 - 所有源码统一使用 TAB 缩进（TAB 宽度 8）。
-- 仅使用同源相对路径 `/uploads/...` 引用上传图片，确保 Tailscale 远程访问正常渲染。
+- 仅使用同源相对路径 `/uploads/...` 引用上传图片，确保本机与局域网任意地址访问时正常渲染。

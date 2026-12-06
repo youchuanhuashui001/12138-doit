@@ -76,7 +76,15 @@ function Icon({ name }) {
 			</>
 		),
 		list: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
-		summary: <path d="M4 19h16M7 15v-4M12 15V7M17 15v-6" />
+		summary: <path d="M4 19h16M7 15v-4M12 15V7M17 15v-6" />,
+		image: (
+			<>
+				<rect x="3" y="4" width="18" height="16" rx="2" />
+				<circle cx="8.5" cy="9" r="1.5" />
+				<path d="m21 16-5-5-6 6-2.5-2.5L3 19" />
+			</>
+		),
+		close: <path d="M18 6 6 18M6 6l12 12" />
 	};
 	return (
 		<svg className="ico" viewBox="0 0 24 24" aria-hidden="true">
@@ -85,22 +93,63 @@ function Icon({ name }) {
 	);
 }
 
-function TaskCard({ todo, layout, onOpen, onToggleDone, onDragStart }) {
+function countTodoImages(todo) {
+	const urls = new Set();
+	if (Array.isArray(todo.images)) {
+		for (const img of todo.images) {
+			if (img && img.url) {
+				urls.add(img.url);
+			}
+		}
+	}
+	const desc = String(todo.description || '');
+	const matches = desc.match(/!\[[^\]]*\]\(([^)]+)\)/g);
+	if (matches) {
+		for (const m of matches) {
+			const url = m.slice(m.indexOf('](') + 2, -1).trim();
+			if (url) {
+				urls.add(url);
+			}
+		}
+	}
+	return urls.size;
+}
+
+function TaskCard({
+	todo,
+	layout,
+	todayStr,
+	isDragging,
+	onOpen,
+	onToggleDone,
+	onDragStart,
+	onDragEnd
+}) {
 	const catKey = CATS[todo.category] ? todo.category : 'work';
 	const cat = CATS[catKey];
 	const tags = Array.isArray(todo.tags) ? todo.tags.slice(0, 3) : [];
 	const brief = extractPlainSummary(todo.description);
 	const pri = todo.priority || 'P4';
 	const isDone = todo.status === 'done';
+	const imageCount = countTodoImages(todo);
+	const dueClass =
+		!isDone && todo.due
+			? todo.due < todayStr
+				? 'due-overdue'
+				: todo.due === todayStr
+					? 'due-today'
+					: ''
+			: '';
 
 	return (
 		<article
-			className="task"
+			className={`task pri-${pri.toLowerCase()} ${isDone ? 'is-done' : ''} ${isDragging ? 'dragging' : ''}`}
 			tabIndex={0}
 			role="button"
 			aria-label={`查看 ${todo.title}`}
 			draggable={layout === 'board'}
 			onDragStart={(e) => layout === 'board' && onDragStart(e, todo.id)}
+			onDragEnd={onDragEnd}
 			onClick={() => onOpen(todo.id)}
 			onKeyDown={(e) => {
 				if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -121,7 +170,7 @@ function TaskCard({ todo, layout, onOpen, onToggleDone, onDragStart }) {
 				>
 					{isDone ? <Icon name="check" /> : null}
 				</button>
-				<span style={isDone ? { color: '#79838d' } : undefined}>{todo.title}</span>
+				<span>{todo.title}</span>
 			</div>
 
 			<p>{brief || '暂无描述'}</p>
@@ -136,8 +185,16 @@ function TaskCard({ todo, layout, onOpen, onToggleDone, onDragStart }) {
 			</div>
 
 			<div className="foot">
-				<span className={`pri ${pri.toLowerCase()}`}>⚑ {pri}</span>
-				<span>
+				<div className="foot-left">
+					<span className={`pri ${pri.toLowerCase()}`}>⚑ {pri}</span>
+					{imageCount > 0 && (
+						<span className="img-badge" title={`包含 ${imageCount} 张附图`}>
+							<Icon name="image" />
+							{imageCount}
+						</span>
+					)}
+				</div>
+				<span className={dueClass}>
 					{layout === 'list' ? `${STATUSES[todo.status] || '待处理'} · ` : ''}
 					{todo.due ? todo.due : '无截止日期'}
 				</span>
@@ -159,6 +216,7 @@ export default function App() {
 	const [quickCat, setQuickCat] = useState('inbox');
 	const [detailState, setDetailState] = useState(null);
 	const [dragOverCol, setDragOverCol] = useState('');
+	const [draggingId, setDraggingId] = useState('');
 	const [toastMsg, setToastMsg] = useState('');
 
 	const [summaryModalOpen, setSummaryModalOpen] = useState(false);
@@ -166,6 +224,7 @@ export default function App() {
 	const [lightboxState, setLightboxState] = useState({ images: [], index: 0 });
 
 	const toastTimerRef = useRef(null);
+	const searchInputRef = useRef(null);
 	const todayStr = getTodayStr();
 
 	const toast = useCallback((msg) => {
@@ -217,6 +276,27 @@ export default function App() {
 	useEffect(() => {
 		setQuickCat(CATS[view] ? view : 'inbox');
 	}, [view]);
+
+	useEffect(() => {
+		function handleKeyDown(e) {
+			const tag = document.activeElement?.tagName;
+			const isTyping =
+				tag === 'INPUT' ||
+				tag === 'TEXTAREA' ||
+				tag === 'SELECT' ||
+				document.activeElement?.isContentEditable;
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+				e.preventDefault();
+				searchInputRef.current?.focus();
+				searchInputRef.current?.select();
+			} else if (e.key === '/' && !isTyping) {
+				e.preventDefault();
+				searchInputRef.current?.focus();
+			}
+		}
+		window.addEventListener('keydown', handleKeyDown);
+		return () => window.removeEventListener('keydown', handleKeyDown);
+	}, []);
 
 	const navCounts = useMemo(() => {
 		const counts = {
@@ -374,11 +454,18 @@ export default function App() {
 	function handleDragStart(e, todoId) {
 		e.dataTransfer.setData('text/plain', todoId);
 		e.dataTransfer.effectAllowed = 'move';
+		setDraggingId(todoId);
+	}
+
+	function handleDragEnd() {
+		setDraggingId('');
+		setDragOverCol('');
 	}
 
 	async function handleDropOnColumn(e, targetStatus) {
 		e.preventDefault();
 		setDragOverCol('');
+		setDraggingId('');
 		const todoId = e.dataTransfer.getData('text/plain');
 		if (!todoId) {
 			return;
@@ -491,11 +578,22 @@ export default function App() {
 							<label className="search">
 								<Icon name="search" />
 								<input
+									ref={searchInputRef}
 									value={query}
 									onChange={(e) => setQuery(e.target.value)}
-									placeholder="搜索任务…"
+									placeholder="搜索任务… (/)"
 									aria-label="搜索任务"
 								/>
+								{query && (
+									<button
+										type="button"
+										className="search-clear"
+										aria-label="清空搜索"
+										onClick={() => setQuery('')}
+									>
+										<Icon name="close" />
+									</button>
+								)}
 							</label>
 							<div className="avatar">12138</div>
 						</div>
@@ -627,6 +725,19 @@ export default function App() {
 								<div className="toolbar">
 									<h2>
 										任务列表 <span className="hint">{filteredTodos.length} 项</span>
+										{(statusFilter || priorityFilter || query.trim()) && (
+											<button
+												type="button"
+												className="filter-reset"
+												onClick={() => {
+													setStatusFilter('');
+													setPriorityFilter('');
+													setQuery('');
+												}}
+											>
+												清除筛选
+											</button>
+										)}
 									</h2>
 									<div className="tools">
 										<select
@@ -662,7 +773,7 @@ export default function App() {
 								</div>
 
 								{layout === 'board' ? (
-									<div className="board">
+									<div className={`board ${visibleColumns.length === 1 ? 'board-single' : ''}`}>
 										{visibleColumns.map((col) => {
 											const list = grouped[col.key];
 											return (
@@ -706,9 +817,12 @@ export default function App() {
 																key={todo.id}
 																todo={todo}
 																layout="board"
+																todayStr={todayStr}
+																isDragging={draggingId === todo.id}
 																onOpen={(id) => setDetailState({ mode: 'view', todoId: id })}
 																onToggleDone={handleToggleDone}
 																onDragStart={handleDragStart}
+																onDragEnd={handleDragEnd}
 															/>
 														))
 													)}
@@ -726,9 +840,12 @@ export default function App() {
 													key={todo.id}
 													todo={todo}
 													layout="list"
+													todayStr={todayStr}
+													isDragging={false}
 													onOpen={(id) => setDetailState({ mode: 'view', todoId: id })}
 													onToggleDone={handleToggleDone}
 													onDragStart={handleDragStart}
+													onDragEnd={handleDragEnd}
 												/>
 											))
 										)}

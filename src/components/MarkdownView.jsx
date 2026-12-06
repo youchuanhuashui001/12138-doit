@@ -44,6 +44,7 @@ export default function MarkdownView({ content, onOpenImage }) {
 							<button
 								type="button"
 								className={`md-img-btn ${vector ? 'is-vector' : ''}`}
+								title="点击查看大图"
 								onClick={() =>
 									onOpenImage?.([{ url: src, name: alt || '描述图片' }], 0)
 								}
@@ -56,6 +57,7 @@ export default function MarkdownView({ content, onOpenImage }) {
 									alt={alt || '描述图片'}
 									loading="lazy"
 								/>
+								<span className="md-img-zoom">查看大图</span>
 							</button>
 						);
 					}
