@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import MarkdownView from './MarkdownView.jsx';
 
 const STATUS_OPTIONS = [
 	{ value: 'in_progress', label: '进行中' },
@@ -7,7 +8,7 @@ const STATUS_OPTIONS = [
 ];
 
 /**
- * 新建与编辑任务弹窗，支持拖拽、点击和 Ctrl+V 粘贴截图
+ * 新建与编辑任务弹窗，支持 Markdown 编写/预览、拖拽及 Ctrl+V 粘贴截图
  */
 export default function TodoModal({
 	isOpen,
@@ -20,6 +21,7 @@ export default function TodoModal({
 	const [description, setDescription] = useState('');
 	const [status, setStatus] = useState('pending');
 	const [images, setImages] = useState([]);
+	const [descMode, setDescMode] = useState('edit');
 	const [uploading, setUploading] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
 	const [dragOver, setDragOver] = useState(false);
@@ -27,6 +29,7 @@ export default function TodoModal({
 
 	const fileInputRef = useRef(null);
 	const titleInputRef = useRef(null);
+	const descInputRef = useRef(null);
 
 	useEffect(() => {
 		if (!isOpen) {
@@ -43,6 +46,7 @@ export default function TodoModal({
 			setStatus(defaultStatus || 'pending');
 			setImages([]);
 		}
+		setDescMode('edit');
 		setErrorMsg('');
 		setUploading(false);
 		setSubmitting(false);
@@ -96,6 +100,12 @@ export default function TodoModal({
 		} finally {
 			setUploading(false);
 		}
+	}
+
+	function insertImageMarkdown(img) {
+		const snippet = `![${img.name || '图片'}](${img.url})`;
+		setDescription((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${snippet}\n` : `${snippet}\n`));
+		setDescMode('edit');
 	}
 
 	function handlePaste(e) {
@@ -159,7 +169,7 @@ export default function TodoModal({
 			aria-modal="true"
 			aria-label={initialTodo ? '编辑任务' : '录入任务'}
 		>
-			<div className="modal-card" onClick={(e) => e.stopPropagation()}>
+			<div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()}>
 				<div className="modal-header">
 					<h2 className="modal-title">
 						{initialTodo ? '编辑任务' : '录入新任务'}
@@ -179,7 +189,7 @@ export default function TodoModal({
 							ref={titleInputRef}
 							className="text-input"
 							type="text"
-							placeholder="例如：排查 Tailscale 内网端口转发规则"
+							placeholder="例如：Virgo_NRE SARADC：排查低温读数异常"
 							value={title}
 							onChange={(e) => setTitle(e.target.value)}
 						/>
@@ -204,17 +214,47 @@ export default function TodoModal({
 					</div>
 
 					<div className="field-group">
-						<label className="field-label" htmlFor="todo-desc-input">
-							详细描述（支持多行文本与链接）
-						</label>
-						<textarea
-							id="todo-desc-input"
-							className="text-area"
-							style={{ minHeight: '120px' }}
-							placeholder="补充上下文、报错信息、参考链接，或直接 Ctrl+V 粘贴截图"
-							value={description}
-							onChange={(e) => setDescription(e.target.value)}
-						/>
+						<div className="field-label-row">
+							<label className="field-label" htmlFor="todo-desc-input">
+								详细描述（支持 Markdown、代码块高亮与图片嵌入）
+							</label>
+							<div className="segmented" role="tablist" aria-label="描述模式">
+								<button
+									type="button"
+									className={`segmented-btn ${descMode === 'edit' ? 'is-active' : ''}`}
+									onClick={() => setDescMode('edit')}
+								>
+									编写
+								</button>
+								<button
+									type="button"
+									className={`segmented-btn ${descMode === 'preview' ? 'is-active' : ''}`}
+									onClick={() => setDescMode('preview')}
+								>
+									预览
+								</button>
+							</div>
+						</div>
+
+						{descMode === 'edit' ? (
+							<textarea
+								id="todo-desc-input"
+								ref={descInputRef}
+								className="text-area"
+								style={{ minHeight: '190px' }}
+								placeholder="支持 Markdown（如 ### 小标题、```c 代码块）、链接，或直接 Ctrl+V 粘贴截图"
+								value={description}
+								onChange={(e) => setDescription(e.target.value)}
+							/>
+						) : (
+							<div className="notes-preview" style={{ minHeight: '190px' }}>
+								{description.trim() ? (
+									<MarkdownView content={description} />
+								) : (
+									<p className="detail-empty">暂无描述内容。</p>
+								)}
+							</div>
+						)}
 					</div>
 
 					<div className="field-group">
@@ -261,17 +301,27 @@ export default function TodoModal({
 								{images.map((img, idx) => (
 									<div key={img.id || img.url} className="preview-item">
 										<img src={img.url} alt={img.name || '已上传图片'} />
-										<button
-											type="button"
-											className="preview-remove"
-											onClick={() =>
-												setImages((prev) =>
-													prev.filter((_, i) => i !== idx)
-												)
-											}
-										>
-											移除
-										</button>
+										<div className="preview-actions">
+											<button
+												type="button"
+												className="preview-action-btn"
+												onClick={() => insertImageMarkdown(img)}
+												title="将此图片插入到 Markdown 描述正文"
+											>
+												插入正文
+											</button>
+											<button
+												type="button"
+												className="preview-action-btn is-danger"
+												onClick={() =>
+													setImages((prev) =>
+														prev.filter((_, i) => i !== idx)
+													)
+												}
+											>
+												移除
+											</button>
+										</div>
 									</div>
 								))}
 							</div>

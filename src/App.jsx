@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Lightbox from './components/Lightbox.jsx';
 import TodoModal from './components/TodoModal.jsx';
-import MonthlySummary from './components/MonthlySummary.jsx';
+import TodoDetailModal from './components/TodoDetailModal.jsx';
+import MonthlySummaryModal from './components/MonthlySummaryModal.jsx';
+import { extractPlainSummary } from './utils/markdownSummary.js';
 
 const COLUMNS = [
 	{ key: 'in_progress', label: '进行中' },
@@ -29,31 +31,12 @@ function formatDateTime(iso) {
 }
 
 /**
- * 将描述文本中的 http/https 链接转换为可点击超链接，其余保持纯文本换行
+ * 看板卡片：仅展示标题、简要说明与轻量流转操作，点击打开完整详情
  */
-function renderDescription(text) {
-	if (!text) {
-		return null;
-	}
-	const urlRegex = /(https?:\/\/[^\s]+)/g;
-	const parts = text.split(urlRegex);
-	return parts.map((part, idx) => {
-		if (/^https?:\/\//.test(part)) {
-			return (
-				<a key={idx} href={part} target="_blank" rel="noreferrer">
-					{part}
-				</a>
-			);
-		}
-		return <span key={idx}>{part}</span>;
-	});
-}
-
-function TodoCard({ todo, onEdit, onDelete, onChangeStatus, onOpenImage, onDragStart }) {
+function TodoCard({ todo, onOpenDetail, onEdit, onDelete, onChangeStatus, onDragStart }) {
 	const images = Array.isArray(todo.images) ? todo.images : [];
-	const imgCountClass =
-		images.length === 1 ? 'count-1' : images.length === 2 ? 'count-2' : 'count-many';
 	const sourceLabel = todo.source === 'agent' ? 'Agent 录入' : '网页录入';
+	const brief = extractPlainSummary(todo.description);
 
 	return (
 		<article
@@ -61,58 +44,66 @@ function TodoCard({ todo, onEdit, onDelete, onChangeStatus, onOpenImage, onDragS
 			draggable
 			onDragStart={(e) => onDragStart(e, todo.id)}
 		>
-			<div className="todo-card-top">
-				<h3 className="todo-title" onClick={() => onEdit(todo)}>
-					{todo.title}
-				</h3>
-			</div>
+			<div
+				className="todo-card-clickable"
+				onClick={() => onOpenDetail(todo)}
+				role="button"
+				tabIndex={0}
+				onKeyDown={(e) => {
+					if (e.key === 'Enter' || e.key === ' ') {
+						e.preventDefault();
+						onOpenDetail(todo);
+					}
+				}}
+			>
+				<h3 className="todo-title">{todo.title}</h3>
 
-			<div className="todo-meta">
-				<span>{sourceLabel}</span>
-				<span>创建于 {formatDateTime(todo.createdAt)}</span>
-				{todo.status === 'done' && todo.completedAt && (
-					<span>完成于 {formatDateTime(todo.completedAt)}</span>
-				)}
-			</div>
+				{brief ? (
+					<p className="todo-brief">{brief}</p>
+				) : images.length > 0 ? (
+					<p className="todo-brief is-muted">包含 {images.length} 张附图，点击查看详情</p>
+				) : null}
 
-			{todo.description && (
-				<p className="todo-desc">{renderDescription(todo.description)}</p>
-			)}
-
-			{images.length > 0 && (
-				<div className={`todo-images ${imgCountClass}`}>
-					{images.map((img, idx) => (
-						<button
-							key={img.id || img.url}
-							type="button"
-							className="todo-thumb-btn"
-							onClick={() => onOpenImage(images, idx)}
-							aria-label={`查看大图：${img.name || '任务图片'}`}
-						>
-							<img
-								className="todo-thumb-img"
-								src={img.url}
-								alt={img.name || '任务图片'}
-								loading="lazy"
-							/>
-						</button>
-					))}
+				<div className="todo-meta">
+					<span>{sourceLabel}</span>
+					<span>{formatDateTime(todo.createdAt)}</span>
+					{images.length > 0 && <span>附图 {images.length}</span>}
+					{todo.status === 'done' && todo.completedAt && (
+						<span>完成于 {formatDateTime(todo.completedAt)}</span>
+					)}
 				</div>
-			)}
+			</div>
 
 			<div className="todo-footer">
-				<select
-					aria-label="切换任务状态"
-					className="status-select"
-					value={todo.status}
-					onChange={(e) => onChangeStatus(todo.id, e.target.value)}
-				>
-					{COLUMNS.map((col) => (
-						<option key={col.key} value={col.key}>
-							{col.label}
-						</option>
-					))}
-				</select>
+				<div className="quick-flow">
+					{todo.status !== 'in_progress' && (
+						<button
+							type="button"
+							className="btn-text is-accent"
+							onClick={() => onChangeStatus(todo.id, 'in_progress')}
+						>
+							设为进行中
+						</button>
+					)}
+					{todo.status !== 'pending' && (
+						<button
+							type="button"
+							className="btn-text"
+							onClick={() => onChangeStatus(todo.id, 'pending')}
+						>
+							移入未完成
+						</button>
+					)}
+					{todo.status !== 'done' && (
+						<button
+							type="button"
+							className="btn-text is-done-action"
+							onClick={() => onChangeStatus(todo.id, 'done')}
+						>
+							标为完成
+						</button>
+					)}
+				</div>
 
 				<div className="todo-actions">
 					<button
@@ -142,12 +133,15 @@ export default function App() {
 	const [syncLabel, setSyncLabel] = useState('连接中');
 
 	const [viewMode, setViewMode] = useState('board');
+	const [mobileFilter, setMobileFilter] = useState('all');
 	const [searchQuery, setSearchQuery] = useState('');
 	const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
 
 	const [modalOpen, setModalOpen] = useState(false);
 	const [editingTodo, setEditingTodo] = useState(null);
 	const [defaultStatus, setDefaultStatus] = useState('pending');
+	const [detailTodoId, setDetailTodoId] = useState(null);
+	const [summaryOpen, setSummaryOpen] = useState(false);
 	const [dragOverCol, setDragOverCol] = useState('');
 
 	const [lightboxState, setLightboxState] = useState({ images: [], index: 0 });
@@ -225,6 +219,20 @@ export default function App() {
 		return map;
 	}, [filteredTodos]);
 
+	const activeDetailTodo = useMemo(() => {
+		if (!detailTodoId) {
+			return null;
+		}
+		return todos.find((t) => t.id === detailTodoId) || null;
+	}, [todos, detailTodoId]);
+
+	const visibleColumns = useMemo(() => {
+		if (mobileFilter === 'all') {
+			return COLUMNS;
+		}
+		return COLUMNS.filter((c) => c.key === mobileFilter);
+	}, [mobileFilter]);
+
 	function openCreateModal(status = 'pending') {
 		setEditingTodo(null);
 		setDefaultStatus(status);
@@ -286,14 +294,16 @@ export default function App() {
 
 	async function handleDeleteTodo(todo) {
 		if (!window.confirm(`确定删除任务「${todo.title}」吗？`)) {
-			return;
+			return false;
 		}
 		const res = await fetch(`/api/todos/${todo.id}`, {
 			method: 'DELETE'
 		});
 		if (res.ok) {
 			await fetchState();
+			return true;
 		}
+		return false;
 	}
 
 	async function handleSaveSummary(month, payload) {
@@ -346,7 +356,7 @@ export default function App() {
 							onChange={(e) => setSearchQuery(e.target.value)}
 						/>
 
-						<div className="segmented" role="tablist" aria-label="视图模式">
+						<div className="segmented desktop-only" role="tablist" aria-label="视图模式">
 							<button
 								type="button"
 								className={`segmented-btn ${viewMode === 'board' ? 'is-active' : ''}`}
@@ -363,9 +373,13 @@ export default function App() {
 							</button>
 						</div>
 
-						<a className="nav-anchor" href="#monthly-summary">
+						<button
+							type="button"
+							className="btn-secondary"
+							onClick={() => setSummaryOpen(true)}
+						>
 							月度总结
-						</a>
+						</button>
 
 						<button
 							type="button"
@@ -394,13 +408,33 @@ export default function App() {
 							总计 <strong>{filteredTodos.length}</strong>
 						</span>
 					</div>
+
+					<div className="segmented mobile-filter" role="tablist" aria-label="筛选状态">
+						<button
+							type="button"
+							className={`segmented-btn ${mobileFilter === 'all' ? 'is-active' : ''}`}
+							onClick={() => setMobileFilter('all')}
+						>
+							全部
+						</button>
+						{COLUMNS.map((col) => (
+							<button
+								key={col.key}
+								type="button"
+								className={`segmented-btn ${mobileFilter === col.key ? 'is-active' : ''}`}
+								onClick={() => setMobileFilter(col.key)}
+							>
+								{col.label}
+							</button>
+						))}
+					</div>
 				</div>
 
 				{loading ? (
 					<p className="save-hint">正在加载任务工作台...</p>
 				) : viewMode === 'board' ? (
 					<section className="board-grid" aria-label="任务看板">
-						{COLUMNS.map((col) => {
+						{visibleColumns.map((col) => {
 							const list = grouped[col.key];
 							return (
 								<div
@@ -419,9 +453,9 @@ export default function App() {
 									}}
 									onDrop={(e) => handleDropOnColumn(e, col.key)}
 								>
+									<div className={`column-accent is-${col.key}`} />
 									<div className="column-header">
 										<div className="column-title-wrap">
-											<span className={`status-bar is-${col.key}`} />
 											<h2 className="column-title">{col.label}</h2>
 											<span className="column-count">{list.length}</span>
 										</div>
@@ -444,13 +478,11 @@ export default function App() {
 												<TodoCard
 													key={todo.id}
 													todo={todo}
+													onOpenDetail={(item) => setDetailTodoId(item.id)}
 													onEdit={openEditModal}
 													onDelete={handleDeleteTodo}
 													onChangeStatus={handleChangeStatus}
 													onDragStart={handleDragStart}
-													onOpenImage={(images, index) =>
-														setLightboxState({ images, index })
-													}
 												/>
 											))}
 										</div>
@@ -461,7 +493,7 @@ export default function App() {
 					</section>
 				) : (
 					<section className="list-view" aria-label="聚焦任务列表">
-						{COLUMNS.map((col) => {
+						{visibleColumns.map((col) => {
 							const list = grouped[col.key];
 							return (
 								<div key={col.key} className="list-section">
@@ -490,13 +522,11 @@ export default function App() {
 												<TodoCard
 													key={todo.id}
 													todo={todo}
+													onOpenDetail={(item) => setDetailTodoId(item.id)}
 													onEdit={openEditModal}
 													onDelete={handleDeleteTodo}
 													onChangeStatus={handleChangeStatus}
 													onDragStart={handleDragStart}
-													onOpenImage={(images, index) =>
-														setLightboxState({ images, index })
-													}
 												/>
 											))}
 										</div>
@@ -506,15 +536,16 @@ export default function App() {
 						})}
 					</section>
 				)}
-
-				<MonthlySummary
-					summaries={summaries}
-					todos={todos}
-					selectedMonth={selectedMonth}
-					onSelectMonth={setSelectedMonth}
-					onSaveSummary={handleSaveSummary}
-				/>
 			</main>
+
+			<TodoDetailModal
+				todo={activeDetailTodo}
+				onClose={() => setDetailTodoId(null)}
+				onEdit={openEditModal}
+				onDelete={handleDeleteTodo}
+				onChangeStatus={handleChangeStatus}
+				onOpenImage={(images, index) => setLightboxState({ images, index })}
+			/>
 
 			<TodoModal
 				isOpen={modalOpen}
@@ -522,6 +553,16 @@ export default function App() {
 				defaultStatus={defaultStatus}
 				onClose={() => setModalOpen(false)}
 				onSubmit={handleSaveTodo}
+			/>
+
+			<MonthlySummaryModal
+				isOpen={summaryOpen}
+				summaries={summaries}
+				todos={todos}
+				selectedMonth={selectedMonth}
+				onSelectMonth={setSelectedMonth}
+				onSaveSummary={handleSaveSummary}
+				onClose={() => setSummaryOpen(false)}
 			/>
 
 			<Lightbox
